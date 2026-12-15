@@ -1,0 +1,11 @@
+# Runtime data (never committed)
+logs/
+runner/runner.log
+*.log
+*.tmp
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
