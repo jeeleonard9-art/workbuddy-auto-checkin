@@ -26,11 +26,34 @@ function Log([string]$msg) {
   try { Add-Content -LiteralPath $logFile -Value $line -Encoding UTF8 } catch {}
 }
 
+function Rotate-Log {
+  try {
+    if ((Test-Path -LiteralPath $logFile) -and ((Get-Item -LiteralPath $logFile).Length -gt 1MB)) {
+      $bak = $logFile + '.1'
+      if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue }
+      Move-Item -LiteralPath $logFile -Destination $bak -Force
+    }
+  } catch {}
+}
+
+function Get-VersionKey([string]$name) {
+  if ($name -match '(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?') {
+    $parts = @(
+      [int]$Matches[1],
+      $(if ($Matches[2]) { [int]$Matches[2] } else { 0 }),
+      $(if ($Matches[3]) { [int]$Matches[3] } else { 0 }),
+      $(if ($Matches[4]) { [int]$Matches[4] } else { 0 })
+    )
+    return [version]('{0}.{1}.{2}.{3}' -f $parts)
+  }
+  return [version]'0.0.0.0'
+}
+
 function Resolve-Node {
   $root = Join-Path $env:USERPROFILE '.workbuddy\binaries\node\versions'
   if (Test-Path -LiteralPath $root) {
     $cand = Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
-      Sort-Object Name -Descending |
+      Sort-Object { Get-VersionKey $_.Name } -Descending |
       ForEach-Object { Join-Path $_.FullName 'node.exe' } |
       Where-Object { Test-Path -LiteralPath $_ } |
       Select-Object -First 1
@@ -180,6 +203,7 @@ public class WbHiddenLauncher
 }
 '@
 
+Rotate-Log
 Log ('=== run start IsolatedTest=' + [bool]$IsolatedTest + ' ===')
 
 $launched = $null
@@ -219,7 +243,7 @@ try {
     if (Test-Path -LiteralPath $versionsDir) {
       $cand = Get-ChildItem -LiteralPath $versionsDir -Directory -ErrorAction SilentlyContinue |
         Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'WorkBuddy-app.exe') } |
-        Sort-Object Name -Descending | Select-Object -First 1
+        Sort-Object { Get-VersionKey $_.Name } -Descending | Select-Object -First 1
       if ($cand) { $appExe = Join-Path $cand.FullName 'WorkBuddy-app.exe' }
     }
     if (-not $appExe) { throw ('WorkBuddy-app.exe not found under ' + $versionsDir) }
@@ -245,15 +269,20 @@ try {
   }
 
   if (-not $IsolatedTest) {
-    $env:WBIPC_WAIT_MS = if ($reuse) { '0' } else { [string]([int]$ReadyTimeoutSec * 1000) }
+    # Reuse still waits briefly: the desktop client may be running before wbipc is ready.
+    $env:WBIPC_WAIT_MS = if ($reuse) { '30000' } else { [string]([int]$ReadyTimeoutSec * 1000) }
     $outFile = [IO.Path]::GetTempFileName()
     $errFile = [IO.Path]::GetTempFileName()
     try {
       $p = Start-Process -FilePath $node -ArgumentList ('"' + $autoRun + '"') -WorkingDirectory $skillDir -WindowStyle Hidden -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+      $null = $p.Handle
       $timedOut = -not $p.WaitForExit(($ScriptTimeoutSec + 15) * 1000)
       if ($timedOut) { try { $p.Kill() } catch {} }
+      $p.WaitForExit()
       $p.Refresh()
-      $scriptExit = if ($timedOut) { 124 } else { [int]$p.ExitCode }
+      if ($timedOut) { $scriptExit = 124 }
+      elseif ($null -eq $p.ExitCode) { $scriptExit = 1 }
+      else { $scriptExit = [int]$p.ExitCode }
       $stdout = [IO.File]::ReadAllText($outFile, [Text.Encoding]::UTF8)
       $stderr = [IO.File]::ReadAllText($errFile, [Text.Encoding]::UTF8)
     }

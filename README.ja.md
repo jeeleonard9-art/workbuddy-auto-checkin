@@ -51,6 +51,8 @@ workbuddy-auto-checkin/
 │  ├─ run-daily.js          # チェックイン／報酬受け取り／残高確認のメインスクリプト
 │  ├─ auto-run.js           # IPC 準備完了を待って run-daily.js を呼び出す（ランナー用）
 │  └─ wbipc.js              # ローカル IPC クライアント（名前付きパイプ＋HMAC＋JSON-RPC）
+├─ test/                    # 実クライアント不要の mock IPC 回帰テスト
+├─ package.json             # npm test / npm run check
 ├─ runner/
 │  ├─ daily-checkin.ps1     # ウィンドウなしランナー：非表示デスクトップ起動・実行・後片付け
 │  ├─ daily-checkin.vbs     # 任意の wscript サイレント起動入口
@@ -103,6 +105,7 @@ node "<skill-dir>/scripts/run-daily.js"
 | `--dry-run` | 読み取り専用：状態と残高のみ取得し、受け取りや出発は行わない |
 | `--no-depart` | 受け取りのみ行い、旅行には出発させない |
 | `--json` | 生の JSON レポートを出力（デバッグ用） |
+| `--help` | クライアントへ接続せずに使い方を表示 |
 
 成功時は stdout に Markdown レポート（チェックイン／成長タスク／派喵喵旅行／合計、クレジット残高、失敗項目）が出力され、そのままユーザーへの報告に使えます。
 
@@ -125,7 +128,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-task.ps1
 
 タスク名は `WorkBuddy-DailyCheckin` で、動作は次のとおりです：
 
-- **クライアントが起動中**：既存の WorkBuddy をそのまま使ってチェックインし、**使用中のクライアントは終了しません**
+- **クライアントが起動中**：既存の WorkBuddy をそのまま使ってチェックインし、**使用中のクライアントは終了しません**。IPC がまだ準備できていない場合は最大 30 秒待ちます
 - **クライアントが未起動**：専用の非表示デスクトップ上で一時的な `WorkBuddy-app.exe` を起動し、ローカル IPC の準備完了を待ち（既定で最大 180 秒）、チェックイン後に一時プロセスツリーを終了して非表示デスクトップを閉じ、一時的な `wbipc/endpoint.json` を削除します
 - **ポップアップなし・フォーカス奪取なし**：非表示デスクトップには可視ウィンドウがないため、マウスや入力フォーカスを奪いません
 - **LLM の利用枠を消費しない**：バックグラウンドでは Node.js スクリプトを直接実行し、AI セッションを作成しません
@@ -139,9 +142,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-task.ps1
 
 ### 3. 冪等性と安全上の境界
 
-- チェックイン：本日すでにチェックイン済みならスキップ。API が `1001` を返した場合もチェックイン済みとして扱う
+- チェックイン：本日すでにチェックイン済みならスキップ。API が `1001` / `10001` を返した場合もチェックイン済みとして扱う
 - 成長タスク：状態が `completed` / `claimable` のときのみ受け取る
-- 旅行：到着済みのときのみ受け取る。旅行中はスキップ。家にいて当日未出発のときのみ出発させる
+- 旅行：到着済みのときのみ受け取る。受け取り成功後に状態を再読込し、帰宅しており当日未出発なら出発させる。旅行中はスキップ
+- 状態取得に失敗した場合、空の結果を「未チェックイン」や「在宅」とはみなさないため、誤った受け取りや出発は行わない
 - 呼び出すのはチェックイン、タスク報酬、旅行の受け取り／出発、残高照会の API のみ。プロフィール変更、支払い、メッセージ送信は行わない
 - 認証情報の読み取り・書き込み・外部送信は行わない。認証はクライアントのローカル IPC により注入される
 
@@ -149,9 +153,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-task.ps1
 
 | 症状／コード | 意味と対処 |
 |---|---|
-| `E_NO_ENDPOINT` | `%USERPROFILE%\.workbuddy\wbipc\endpoint.json` が見つからない。先に WorkBuddy デスクトップクライアントを起動してログインする |
-| `ENOENT` / ハンドシェイクのタイムアウト | IPC の名前付きパイプが存在しない。クライアントが終了または再起動中の可能性があるため、クライアントを開き直して 1 回だけ再試行する |
-| `E_NOT_CONNECTED` | クライアントが未ログイン。先に WorkBuddy にログインする |
+| `E_NO_ENDPOINT` / `E_BAD_ENDPOINT` | `%USERPROFILE%\.workbuddy\wbipc\endpoint.json` が見つからない、または解析できない。先に WorkBuddy デスクトップクライアントを起動してログインする |
+| `ENOENT` / `E_HANDSHAKE_TIMEOUT` / `E_CONNECT_TIMEOUT` | IPC の名前付きパイプが存在しない、またはハンドシェイクがタイムアウトした。クライアントが終了または再起動中の可能性があるため、クライアントを開き直して 1 回だけ再試行する |
+| `E_NOT_CONNECTED` / `E_NO_PIPE` | クライアントが未ログイン、または IPC チャネルが利用できない。先に WorkBuddy にログインする |
 | チェックインが `1002` を返す | キャンペーン条件を満たしていない（未開始／終了済み）。そのまま報告する |
 | `travel-depart` が失敗 | 旅行は追加の最適化項目であり、チェックインや成長タスクの報酬には影響しない。失敗として記載するだけでよい |
 | 定期タスクが実行されない | `runner/runner.log` とタスクスケジューラの `WorkBuddy-DailyCheckin` の「前回の実行結果」を確認する。タスクはユーザーがログインしている間のみ実行される |
@@ -160,6 +164,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-task.ps1
 
 - 本プロジェクトは個人の自動化ツールであり、Tencent / WorkBuddy 公式とは関係ありません。
 - ご自身の WorkBuddy アカウントに対してのみ使用し、WorkBuddy の利用規約およびキャンペーンルールを遵守してください。クライアントの更新により API が変更された場合、スクリプトの調整が必要になることがあります。
+
+## 開発とテスト
+
+サードパーティ依存は不要で、Node.js 18+ があれば実行できます：
+
+```bash
+npm run check
+npm test
+```
+
+テストはローカルの mock IPC broker を起動し、ハンドシェイク、dry-run、受け取り後の出発、状態取得失敗時に書き込みしないことを確認します。
 
 ## ライセンス
 

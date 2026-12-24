@@ -51,6 +51,8 @@ workbuddy-auto-checkin/
 │  ├─ run-daily.js          # Main check-in / claim / balance script (Markdown report)
 │  ├─ auto-run.js           # Waits for IPC readiness, then invokes run-daily.js (used by the runner)
 │  └─ wbipc.js              # Local IPC client (named pipe + HMAC handshake + JSON-RPC)
+├─ test/                    # Mock IPC regression tests (no live client required)
+├─ package.json             # npm test / npm run check
 ├─ runner/
 │  ├─ daily-checkin.ps1     # Windowless background runner: hidden desktop launch, run, cleanup
 │  ├─ daily-checkin.vbs     # Optional silent wscript launcher
@@ -103,6 +105,7 @@ node "<skill-dir>/scripts/run-daily.js"
 | `--dry-run` | Read-only: query status and balance only, no claims, no departure |
 | `--no-depart` | Claim only; never send the cat traveling |
 | `--json` | Print the raw JSON report (for debugging) |
+| `--help` | Show usage without connecting to the client |
 
 On success, stdout is a Markdown report (check-in / growth tasks / Buddy cat travel / total, credits balance, failures) that can be presented directly to the user.
 
@@ -125,7 +128,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-task.ps1
 
 The task is named `WorkBuddy-DailyCheckin` and behaves as follows:
 
-- **Client already running**: reuses the running WorkBuddy client for the check-in and **never closes the client you are using**
+- **Client already running**: reuses the running WorkBuddy client for the check-in and **never closes the client you are using**; if IPC is not ready yet, it waits up to 30 seconds
 - **Client not running**: launches a temporary `WorkBuddy-app.exe` on a dedicated hidden desktop, waits for local IPC readiness (default max 180 s), runs the check-in, then terminates the temporary process tree, closes the hidden desktop and removes the temporary `wbipc/endpoint.json`
 - **No popups, no focus stealing**: the hidden desktop has no visible window, so it never takes over the mouse or keyboard focus
 - **No LLM quota consumed**: the background path runs the Node.js script directly and creates no AI session
@@ -139,9 +142,10 @@ The task is named `WorkBuddy-DailyCheckin` and behaves as follows:
 
 ### 3. Idempotency and safety boundaries
 
-- Check-in: skipped when already checked in today; claim API code `1001` is also treated as already checked in
+- Check-in: skipped when already checked in today; claim API codes `1001` / `10001` are also treated as already checked in
 - Growth tasks: claimed only when status is `completed` / `claimable`
-- Travel: claimed only when arrived; skipped while traveling; departed only when idle at home and not yet traveled today
+- Travel: claimed only when arrived; after a successful claim the script re-reads status and departs if the cat is idle and today's limit is unused; skipped while traveling
+- Failed status reads are not treated as "not checked in" or "idle", so the script will not claim or depart on incomplete data
 - Only calls check-in, task-claim, travel claim/depart and balance APIs; no profile edits, no payments, no messages
 - Never reads, writes or transmits credentials; authentication is injected locally by the client's IPC bridge
 
@@ -149,9 +153,9 @@ The task is named `WorkBuddy-DailyCheckin` and behaves as follows:
 
 | Symptom / code | Meaning and fix |
 |---|---|
-| `E_NO_ENDPOINT` | `%USERPROFILE%\.workbuddy\wbipc\endpoint.json` not found; start and log in to the WorkBuddy desktop client first |
-| `ENOENT` / handshake timeout | IPC named pipe missing; the client may have exited or be restarting — reopen the client and retry once |
-| `E_NOT_CONNECTED` | The client is not logged in; log in to WorkBuddy first |
+| `E_NO_ENDPOINT` / `E_BAD_ENDPOINT` | `%USERPROFILE%\.workbuddy\wbipc\endpoint.json` missing or unreadable; start and log in to the WorkBuddy desktop client first |
+| `ENOENT` / `E_HANDSHAKE_TIMEOUT` / `E_CONNECT_TIMEOUT` | IPC named pipe missing or handshake timed out; the client may have exited or be restarting — reopen the client and retry once |
+| `E_NOT_CONNECTED` / `E_NO_PIPE` | The client is not logged in or the IPC channel is unavailable; log in to WorkBuddy first |
 | Check-in returns `1002` | The campaign is not active (not started / already ended); report it as-is |
 | `travel-depart` failed | Travel is a bonus optimization and does not affect check-in or growth-task rewards; just list the failure |
 | Scheduled task did not run | Check `runner/runner.log` and the last run result of `WorkBuddy-DailyCheckin` in Task Scheduler; the task only runs while your user is logged in |
@@ -160,6 +164,17 @@ The task is named `WorkBuddy-DailyCheckin` and behaves as follows:
 
 - This is a personal automation project and is not affiliated with Tencent / WorkBuddy.
 - Use it only with your own WorkBuddy account, and comply with WorkBuddy's terms of service and campaign rules. If a client update changes the APIs, the scripts may need updates.
+
+## Development and tests
+
+No third-party packages are required; Node.js 18+ is enough:
+
+```bash
+npm run check
+npm test
+```
+
+The tests start a local mock IPC broker and cover handshake, dry-run, depart-after-claim, and "do not write when status reads fail".
 
 ## License
 

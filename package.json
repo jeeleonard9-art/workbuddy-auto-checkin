@@ -1,0 +1,13 @@
+{
+  "name": "workbuddy-auto-checkin",
+  "private": true,
+  "version": "1.1.0",
+  "description": "WorkBuddy daily check-in, reward claim, and balance skill with a Windows background runner",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check": "node --check scripts/wbipc.js && node --check scripts/run-daily.js && node --check scripts/auto-run.js"
+  }
+}
