@@ -15,15 +15,15 @@ node "<skill-dir>/scripts/run-daily.js"
 `<skill-dir>` 为含 `SKILL.md` 的技能目录（Windows 用绝对路径）。
 
 - 默认：签到 → 领成长任务 → 领旅行奖励（`arrived`）→ `idle` 时代为派出 → 查余额。内部逐步先读状态，全程幂等。
-- 参数（按需）：`--dry-run` 只读查询状态与余额；`--no-depart` 只领取不派出；`--json` 原始 JSON（排查用）。
+- 参数（按需）：`--dry-run` 只读查询状态与余额；`--no-depart` 只领取不派出；`--json` 原始 JSON（排查用）；`--help` 显示用法。未知参数会直接失败，避免把 `--dryrun` 这类笔误当成正式领取。
 
 ## 输出与汇报
 
 - 直接把 stdout 的 Markdown 报告呈现给用户（含签到 / 成长任务 / 旅行 / 合计、余额、失败项），不要逐条改写或补充推测。
 - 退出码非 0：读取 stderr 的 JSON（`code` / `message` / `hint`）并说明，不盲目重试（最多重试一次）：
-  - `E_NO_ENDPOINT`：未找到 IPC 端点，提示启动 WorkBuddy 桌面客户端
-  - `ENOENT` / 握手超时：提示重开客户端后重试一次
-  - `E_NOT_CONNECTED`：提示先登录
+  - `E_NO_ENDPOINT` / `E_BAD_ENDPOINT`：未找到或损坏 IPC 端点，提示启动或重开 WorkBuddy 桌面客户端
+  - `ENOENT` / `E_HANDSHAKE_TIMEOUT` / `E_CONNECT_TIMEOUT`：提示重开客户端后重试一次
+  - `E_NOT_CONNECTED` / `E_NO_PIPE`：提示先登录
   - 签到 `1002`：不符合活动条件，如实说明
   - `travel-depart` 失败：附带优化项，如实列出即可
 

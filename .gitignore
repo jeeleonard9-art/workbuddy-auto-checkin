@@ -1,7 +1,9 @@
 # Runtime data (never committed)
 logs/
 runner/runner.log
+runner/runner.log.*
 *.log
+*.log.*
 *.tmp
 
 # OS / editor

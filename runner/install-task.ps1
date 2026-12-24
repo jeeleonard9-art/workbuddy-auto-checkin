@@ -9,9 +9,14 @@ $ErrorActionPreference = 'Stop'
 $runner = Join-Path $PSScriptRoot 'daily-checkin.ps1'
 if (-not (Test-Path -LiteralPath $runner)) { throw ('runner not found: ' + $runner) }
 
+$parsed = [datetime]::MinValue
+if (-not [datetime]::TryParseExact($Time, 'HH:mm', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
+  throw ('invalid -Time value: ' + $Time + ' (expected 24-hour HH:mm, e.g. 08:30 or 11:59)')
+}
+
 $argList = '--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $runner + '"'
 $action = New-ScheduledTaskAction -Execute 'C:\Windows\System32\conhost.exe' -Argument $argList
-$trigger = New-ScheduledTaskTrigger -Daily -At $Time
+$trigger = New-ScheduledTaskTrigger -Daily -At $parsed
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -Hidden
 $principal = New-ScheduledTaskPrincipal -UserId ($env:USERDOMAIN + '\' + $env:USERNAME) -LogonType Interactive -RunLevel Limited
 

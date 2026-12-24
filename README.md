@@ -51,6 +51,8 @@ workbuddy-auto-checkin/
 │  ├─ run-daily.js          # 签到 / 领奖 / 查余额主脚本（Markdown 报告）
 │  ├─ auto-run.js           # 等待 IPC 就绪并调用 run-daily.js（供后台运行器使用）
 │  └─ wbipc.js              # 本机 IPC 客户端（命名管道 + HMAC 握手 + JSON-RPC）
+├─ test/                    # mock IPC 回归测试（无需真实客户端）
+├─ package.json             # npm test / npm run check
 ├─ runner/
 │  ├─ daily-checkin.ps1     # 无窗口后台运行器：隐藏桌面启动、执行、清理
 │  ├─ daily-checkin.vbs     # wscript 静默入口（可选用法）
@@ -103,6 +105,7 @@ node "<skill-dir>/scripts/run-daily.js"
 | `--dry-run` | 只读：仅查询状态与余额，不领取、不派出 |
 | `--no-depart` | 只领取，不代为派出旅行 |
 | `--json` | 输出原始 JSON 报告（排查问题时使用） |
+| `--help` | 显示用法，不连接客户端 |
 
 成功时 stdout 直接输出 Markdown 报告（签到 / 成长任务 / 派喵喵旅行 / 合计、积分余额、失败项），可直接作为汇报内容。
 
@@ -125,7 +128,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-task.ps1
 
 任务名为 `WorkBuddy-DailyCheckin`，行为如下：
 
-- **客户端已在运行**：直接复用当前 WorkBuddy 执行签到，**不会关闭你正在使用的客户端**
+- **客户端已在运行**：直接复用当前 WorkBuddy 执行签到，**不会关闭你正在使用的客户端**；若 IPC 尚未就绪，最多再等 30 秒
 - **客户端未运行**：在独立隐藏桌面启动临时 `WorkBuddy-app.exe`，等待本机 IPC 就绪（默认最多 180 秒），执行签到后结束该临时进程树、关闭隐藏桌面并清理临时 `wbipc/endpoint.json`
 - **不弹窗、不抢焦点**：隐藏桌面没有可见窗口，不会抢占鼠标和输入焦点
 - **不消耗大模型额度**：后台直接运行 Node.js 脚本，不创建 AI 会话
@@ -139,9 +142,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-task.ps1
 
 ### 3. 幂等与安全边界
 
-- 签到：今日已签到则直接跳过；领取接口返回 `1001` 也视为已签到
+- 签到：今日已签到则直接跳过；领取接口返回 `1001` / `10001` 也视为已签到
 - 成长任务：仅状态为 `completed` / `claimable` 时领取
-- 旅行：已到达才领取；出行中跳过；在家且当日未出行时才代为派出
+- 旅行：已到达才领取；领取成功后重新读取状态，若喵喵回到在家且当日未出行，再代为派出；出行中跳过
+- 状态查询失败时不会把空结果当成“未签到”或“在家”，因此不会误领取或误派出
 - 只调用签到、任务领取、旅行领取/派出、余额查询接口；不修改账户资料、不支付、不发送消息
 - 不读取、不写入、不外传登录凭据；鉴权完全由客户端本地 IPC 注入
 
@@ -149,9 +153,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-task.ps1
 
 | 现象 / 错误码 | 含义与处理 |
 |---|---|
-| `E_NO_ENDPOINT` | 未找到 `%USERPROFILE%\.workbuddy\wbipc\endpoint.json`，请先启动并登录 WorkBuddy 桌面客户端 |
-| `ENOENT` / 握手超时 | IPC 命名管道不存在，客户端可能已退出或正在重启，重开客户端后重试一次 |
-| `E_NOT_CONNECTED` | 客户端未登录，请先登录 WorkBuddy |
+| `E_NO_ENDPOINT` / `E_BAD_ENDPOINT` | 未找到或无法解析 `%USERPROFILE%\.workbuddy\wbipc\endpoint.json`，请先启动并登录 WorkBuddy 桌面客户端 |
+| `ENOENT` / `E_HANDSHAKE_TIMEOUT` / `E_CONNECT_TIMEOUT` | IPC 命名管道不存在或握手超时，客户端可能已退出或正在重启，重开客户端后重试一次 |
+| `E_NOT_CONNECTED` / `E_NO_PIPE` | 客户端未登录或 IPC 通道不可用，请先登录 WorkBuddy |
 | 签到返回 `1002` | 当前不符合活动条件（未开始 / 已结束），如实说明即可 |
 | `travel-depart` 失败 | 旅行为附带优化项，不影响签到与成长任务奖励，如实列出即可 |
 | 计划任务未执行 | 查看 `runner/runner.log` 与任务计划程序中 `WorkBuddy-DailyCheckin` 的「上次运行结果」；确认任务仅在当前用户登录时运行 |
@@ -160,6 +164,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-task.ps1
 
 - 本项目为个人自动化工具，与腾讯 / WorkBuddy 官方无关。
 - 仅用于操作你自己的 WorkBuddy 账户；请遵守 WorkBuddy 的用户协议与活动规则。因客户端版本更新导致接口变化时，脚本可能需要同步调整。
+
+## 开发与测试
+
+无需安装第三方依赖，Node.js 18+ 即可：
+
+```bash
+npm run check
+npm test
+```
+
+测试会启动本机 mock IPC broker，覆盖握手、dry-run、领取后派出、状态读取失败时不写操作等路径。
 
 ## 许可证
 
